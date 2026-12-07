@@ -1,8 +1,9 @@
 import { Router } from 'express';
+import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { db, runInTransaction } from '../db/connection.js';
 import { logAudit, requireAuth, requirePermission } from '../middleware/auth.js';
-import { createApprovalRequest, handleZodError, nextDocNo } from '../utils/helpers.js';
+import { createApprovalRequest, dispatchNotification, handleZodError, nextDocNo } from '../utils/helpers.js';
 
 export const crmRouter = Router();
 crmRouter.use(requireAuth);
@@ -169,24 +170,66 @@ crmRouter.post('/enquiries', requirePermission('crm', 'create'), async (req, res
         subject: z.string().min(3),
         requirements: z.string().optional(),
         expected_close_date: z.string().optional(),
+        new_customer: z
+          .object({
+            name: z.string().min(2),
+            contact_person: z.string().optional(),
+            phone: z.string().optional(),
+            email: z.string().optional(),
+            city: z.string().optional(),
+          })
+          .optional(),
       })
       .parse(req.body);
     const cid = req.user!.companyId;
-    const enqNo = await nextDocNo('enquiries', 'enquiry_no', 'ENQ', cid);
-    const result = await db.run(
-      `INSERT INTO enquiries (company_id, lead_id, customer_id, business_unit_id, enquiry_no, subject, requirements, expected_close_date, assigned_to, is_demo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-      cid,
-      data.lead_id ?? null,
-      data.customer_id ?? null,
-      data.business_unit_id ?? null,
-      enqNo,
-      data.subject,
-      data.requirements ?? '',
-      data.expected_close_date ?? null,
-      req.user!.id
-    );
-    res.status(201).json({ id: result.lastInsertRowid, enquiry_no: enqNo });
+    const created = await runInTransaction(async (tx) => {
+      let customerId = data.customer_id ?? null;
+      if (!customerId && data.new_customer) {
+        const code = await nextDocNo('customers', 'customer_code', 'CUST', cid, tx);
+        const custRes = await tx.run(
+          `INSERT INTO customers (company_id, business_unit_id, customer_code, name, contact_person, phone, email, city, is_demo)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+          cid,
+          data.business_unit_id ?? null,
+          code,
+          data.new_customer.name,
+          data.new_customer.contact_person ?? '',
+          data.new_customer.phone ?? '',
+          data.new_customer.email ?? '',
+          data.new_customer.city ?? ''
+        );
+        customerId = custRes.lastInsertRowid;
+      }
+      const enqNo = await nextDocNo('enquiries', 'enquiry_no', 'ENQ', cid, tx);
+      const result = await tx.run(
+        `INSERT INTO enquiries (company_id, lead_id, customer_id, business_unit_id, enquiry_no, subject, requirements, expected_close_date, assigned_to, is_demo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        cid,
+        data.lead_id ?? null,
+        customerId,
+        data.business_unit_id ?? null,
+        enqNo,
+        data.subject,
+        data.requirements ?? '',
+        data.expected_close_date ?? null,
+        req.user!.id
+      );
+      return { id: result.lastInsertRowid, enquiry_no: enqNo, customer_id: customerId };
+    });
+
+    await logAudit({
+      companyId: cid,
+      userId: req.user!.id,
+      userEmail: req.user!.email,
+      roleCode: req.user!.roleCode,
+      module: 'crm',
+      action: 'CREATE_ENQUIRY',
+      entityType: 'enquiry',
+      entityId: created.id,
+      details: { enquiry_no: created.enquiry_no, customer_id: created.customer_id },
+      ipAddress: req.ip,
+    });
+    res.status(201).json(created);
   } catch (err) {
     if (handleZodError(res, err)) return;
     res.status(500).json({ error: 'Failed to create enquiry' });
@@ -329,6 +372,10 @@ crmRouter.post('/quotations', requirePermission('crm', 'create'), async (req, re
         );
       }
 
+      if (data.enquiry_id) {
+        await tx.run("UPDATE enquiries SET status = 'quoted' WHERE id = ? AND company_id = ?", data.enquiry_id, cid);
+      }
+
       if (data.submitForApproval !== false) {
         await createApprovalRequest(
           {
@@ -364,6 +411,204 @@ crmRouter.post('/quotations', requirePermission('crm', 'create'), async (req, re
   } catch (err) {
     if (handleZodError(res, err)) return;
     res.status(500).json({ error: 'Failed to create quotation' });
+  }
+});
+
+crmRouter.get('/quotations/:id', requirePermission('crm', 'view'), async (req, res) => {
+  const qtId = Number(req.params.id);
+  const cid = req.user!.companyId;
+  const quotation = await db.get(
+    `SELECT q.*, c.name AS customer_name, c.contact_person, c.email AS customer_email, c.phone AS customer_phone, c.gstin AS customer_gstin,
+            c.city AS customer_city, c.state AS customer_state, bu.name AS business_unit_name, u.full_name AS created_by_name
+     FROM quotations q
+     JOIN customers c ON c.id = q.customer_id
+     LEFT JOIN business_units bu ON bu.id = q.business_unit_id
+     LEFT JOIN users u ON u.id = q.created_by
+     WHERE q.id = ? AND q.company_id = ?`,
+    qtId,
+    cid
+  );
+  if (!quotation) {
+    res.status(404).json({ error: 'Quotation not found' });
+    return;
+  }
+  const items = await db.all('SELECT * FROM quotation_items WHERE quotation_id = ? ORDER BY id', qtId);
+  res.json({ quotation, items });
+});
+
+crmRouter.get('/quotations/:id/pdf', requirePermission('crm', 'view'), async (req, res) => {
+  const qtId = Number(req.params.id);
+  const cid = req.user!.companyId;
+  const q = await db.get<{
+    id: number;
+    quotation_no: string;
+    quote_date: string;
+    valid_until: string | null;
+    subtotal: number;
+    gst_amount: number;
+    total_amount: number;
+    status: string;
+    approval_status: string;
+    notes: string;
+    customer_name: string;
+    contact_person: string | null;
+    customer_phone: string | null;
+    customer_email: string | null;
+    customer_gstin: string | null;
+    business_unit_name: string | null;
+    created_by_name: string | null;
+  }>(
+    `SELECT q.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, c.email AS customer_email,
+            c.gstin AS customer_gstin, bu.name AS business_unit_name, u.full_name AS created_by_name
+     FROM quotations q
+     JOIN customers c ON c.id = q.customer_id
+     LEFT JOIN business_units bu ON bu.id = q.business_unit_id
+     LEFT JOIN users u ON u.id = q.created_by
+     WHERE q.id = ? AND q.company_id = ?`,
+    qtId,
+    cid
+  );
+  if (!q) {
+    res.status(404).json({ error: 'Quotation not found' });
+    return;
+  }
+  const items = await db.all<{
+    description: string;
+    hsn_code: string | null;
+    qty: number;
+    unit_price: number;
+    gst_rate: number;
+    line_total: number;
+  }>('SELECT * FROM quotation_items WHERE quotation_id = ? ORDER BY id', qtId);
+
+  const doc = new PDFDocument({ margin: 42, size: 'A4' });
+  const chunks: Buffer[] = [];
+  doc.on('data', (c: Buffer) => chunks.push(c));
+  doc.on('end', () => {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${q.quotation_no}.pdf"`);
+    res.send(Buffer.concat(chunks));
+  });
+
+  doc.fontSize(18).fillColor('#0f172a').text('OMNEITY GROUP — COMMERCIAL QUOTATION');
+  doc.fontSize(9).fillColor('#475569').text('Powered by AI7 – Control Intelligence');
+  doc.moveDown(0.8);
+
+  doc.fontSize(10).fillColor('#0f172a');
+  doc.text(`Quotation No: ${q.quotation_no}    |    Date: ${q.quote_date}${q.valid_until ? `    |    Valid Until: ${q.valid_until}` : ''}`);
+  doc.text(`Business Unit: ${q.business_unit_name || 'General'}    |    Status: ${q.status.toUpperCase()} (Approval: ${q.approval_status.toUpperCase()})`);
+  doc.moveDown(0.6);
+
+  doc.fontSize(11).text('Bill To / Customer Details');
+  doc.fontSize(9).fillColor('#334155');
+  doc.text(q.customer_name);
+  if (q.contact_person) doc.text(`Attn: ${q.contact_person}`);
+  if (q.customer_phone || q.customer_email) doc.text(`Contact: ${[q.customer_phone, q.customer_email].filter(Boolean).join(' | ')}`);
+  if (q.customer_gstin) doc.text(`GSTIN: ${q.customer_gstin}`);
+  doc.moveDown(0.8);
+
+  doc.fontSize(11).fillColor('#0f172a').text('Scope & Commercial Schedule');
+  doc.moveDown(0.3);
+  items.forEach((it, idx) => {
+    doc.fontSize(9).fillColor('#0f172a').text(`${idx + 1}. ${it.description}${it.hsn_code ? ` (HSN ${it.hsn_code})` : ''}`);
+    doc.fillColor('#475569').text(
+      `   Qty: ${it.qty} x INR ${Number(it.unit_price).toLocaleString('en-IN')} + GST ${it.gst_rate}% = INR ${Number(it.line_total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+    );
+  });
+
+  doc.moveDown(0.8);
+  doc.fontSize(10).fillColor('#0f172a');
+  doc.text(`Subtotal: INR ${Number(q.subtotal).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+  doc.text(`GST Total: INR ${Number(q.gst_amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+  doc.fontSize(12).text(`Grand Total: INR ${Number(q.total_amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+
+  if (q.notes) {
+    doc.moveDown(0.8);
+    doc.fontSize(9).fillColor('#334155').text(`Terms & Notes: ${q.notes}`);
+  }
+  doc.moveDown(1);
+  doc.fontSize(8).fillColor('#64748b').text(`Prepared by: ${q.created_by_name || 'Sales Team'} — O Enterprise ERP`);
+  doc.end();
+});
+
+crmRouter.post('/quotations/:id/send', requirePermission('crm', 'edit'), async (req, res) => {
+  try {
+    const qtId = Number(req.params.id);
+    const cid = req.user!.companyId;
+    const data = z
+      .object({
+        channel: z.enum(['email', 'whatsapp', 'manual']).default('email'),
+        recipient: z.string().optional(),
+        message: z.string().optional(),
+      })
+      .parse(req.body ?? {});
+
+    const q = await db.get<{
+      id: number;
+      quotation_no: string;
+      customer_id: number;
+      total_amount: number;
+      customer_name: string;
+      customer_email: string | null;
+      customer_phone: string | null;
+    }>(
+      `SELECT q.id, q.quotation_no, q.customer_id, q.total_amount, c.name AS customer_name, c.email AS customer_email, c.phone AS customer_phone
+       FROM quotations q JOIN customers c ON c.id = q.customer_id
+       WHERE q.id = ? AND q.company_id = ?`,
+      qtId,
+      cid
+    );
+    if (!q) {
+      res.status(404).json({ error: 'Quotation not found' });
+      return;
+    }
+
+    const recipient = data.recipient?.trim() || (data.channel === 'whatsapp' ? q.customer_phone : q.customer_email) || q.customer_name;
+    const summary =
+      data.message?.trim() ||
+      `Sent Quotation ${q.quotation_no} (INR ${Number(q.total_amount).toLocaleString('en-IN')}) via ${data.channel.toUpperCase()} to ${recipient}`;
+
+    await runInTransaction(async (tx) => {
+      await tx.run("UPDATE quotations SET status = 'sent' WHERE id = ? AND company_id = ?", qtId, cid);
+      await tx.run(
+        `INSERT INTO customer_communications (company_id, customer_id, lead_id, channel, summary, followup_date, logged_by)
+         VALUES (?, ?, NULL, ?, ?, NULL, ?)`,
+        cid,
+        q.customer_id,
+        data.channel === 'manual' ? 'call' : data.channel,
+        summary,
+        req.user!.id
+      );
+      await dispatchNotification(
+        {
+          companyId: cid,
+          userId: req.user!.id,
+          channels: [data.channel === 'whatsapp' ? 'whatsapp' : data.channel === 'email' ? 'email' : 'in_app'],
+          title: `Quotation ${q.quotation_no} Sent`,
+          message: summary,
+          linkModule: 'crm',
+        },
+        tx
+      );
+    });
+
+    await logAudit({
+      companyId: cid,
+      userId: req.user!.id,
+      userEmail: req.user!.email,
+      roleCode: req.user!.roleCode,
+      module: 'crm',
+      action: 'SEND_QUOTATION',
+      entityType: 'quotation',
+      entityId: qtId,
+      details: { quotation_no: q.quotation_no, channel: data.channel, recipient },
+      ipAddress: req.ip,
+    });
+
+    res.json({ ok: true, status: 'sent', quotation_no: q.quotation_no, recipient });
+  } catch (err) {
+    if (handleZodError(res, err)) return;
+    res.status(500).json({ error: 'Failed to send quotation' });
   }
 });
 

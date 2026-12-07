@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, ArrowRight, FileCheck, Search } from 'lucide-react';
-import { api, can, formatInr } from '../lib/api';
+import { Plus, ArrowRight, FileCheck, Search, Send, Download, MessageSquare } from 'lucide-react';
+import { api, can, downloadFile, formatInr } from '../lib/api';
 import type { AuthUser, OrgMeta } from '../types/erp';
 import { Modal, SectionCard, StatusBadge } from '../components/UiKit';
 import { BarChart } from '../components/Charts';
 
 export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({ user, orgMeta }) => {
-  const [tab, setTab] = useState<'leads' | 'enquiries' | 'quotations' | 'orders' | 'customers' | 'pipeline'>('quotations');
+  const [tab, setTab] = useState<'leads' | 'enquiries' | 'quotations' | 'orders' | 'customers' | 'communications' | 'pipeline'>('quotations');
   const [customers, setCustomers] = useState<any[]>([]);
   const [leads, setLeads] = useState<any[]>([]);
   const [enquiries, setEnquiries] = useState<any[]>([]);
   const [quotations, setQuotations] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
+  const [communications, setCommunications] = useState<any[]>([]);
   const [pipeline, setPipeline] = useState<{ stages: any[]; salespersonPerf: any[] }>({ stages: [], salespersonPerf: [] });
   const [search, setSearch] = useState('');
   const [msg, setMsg] = useState('');
@@ -19,19 +20,39 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
   // Modals
   const [showCustModal, setShowCustModal] = useState(false);
   const [showLeadModal, setShowLeadModal] = useState(false);
+  const [showEnqModal, setShowEnqModal] = useState(false);
   const [showQuoteModal, setShowQuoteModal] = useState(false);
+  const [showCommModal, setShowCommModal] = useState(false);
+  const [sendModalQuote, setSendModalQuote] = useState<any | null>(null);
 
   const [custForm, setCustForm] = useState({ name: '', gstin: '', contact_person: '', phone: '', city: '', state: '', business_unit_id: '' });
   const [leadForm, setLeadForm] = useState({ company_name: '', contact_name: '', phone: '', source: 'website', estimated_value: 500000, business_unit_id: '', next_followup_date: '' });
-  const [quoteForm, setQuoteForm] = useState({ customer_id: '', business_unit_id: '', valid_until: '', notes: '', description: '', qty: 1, unit_price: 100000, gst_rate: 18 });
+  const [enqForm, setEnqForm] = useState({
+    mode: 'new_customer' as 'existing' | 'new_customer',
+    customer_id: '',
+    lead_id: '',
+    business_unit_id: '',
+    subject: '',
+    requirements: '',
+    expected_close_date: '',
+    new_name: '',
+    new_contact: '',
+    new_phone: '',
+    new_email: '',
+    new_city: '',
+  });
+  const [quoteForm, setQuoteForm] = useState({ customer_id: '', business_unit_id: '', enquiry_id: '', valid_until: '', notes: '', description: '', qty: 1, unit_price: 100000, gst_rate: 18 });
+  const [sendForm, setSendForm] = useState({ channel: 'email' as 'email' | 'whatsapp' | 'manual', recipient: '', message: '' });
+  const [commForm, setCommForm] = useState({ customer_id: '', channel: 'call' as 'call' | 'email' | 'meeting' | 'whatsapp' | 'site_visit', summary: '', followup_date: '' });
 
   const loadAll = useCallback(async () => {
-    const [c, l, e, q, o, p] = await Promise.all([
+    const [c, l, e, q, o, cm, p] = await Promise.all([
       api<{ customers: any[] }>(`/crm/customers?q=${encodeURIComponent(search)}`),
       api<{ leads: any[] }>('/crm/leads'),
       api<{ enquiries: any[] }>('/crm/enquiries'),
       api<{ quotations: any[] }>('/crm/quotations'),
       api<{ salesOrders: any[] }>('/crm/sales-orders'),
+      api<{ communications: any[] }>('/crm/communications'),
       api<{ stages: any[]; salespersonPerf: any[] }>('/crm/pipeline-summary'),
     ]);
     setCustomers(c.customers);
@@ -39,6 +60,7 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
     setEnquiries(e.enquiries);
     setQuotations(q.quotations);
     setOrders(o.salesOrders);
+    setCommunications(cm.communications);
     setPipeline(p);
   }, [search]);
 
@@ -78,6 +100,49 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
     loadAll();
   };
 
+  const createEnquiry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload: Record<string, unknown> = {
+      business_unit_id: enqForm.business_unit_id ? Number(enqForm.business_unit_id) : null,
+      subject: enqForm.subject,
+      requirements: enqForm.requirements,
+      expected_close_date: enqForm.expected_close_date || undefined,
+    };
+    if (enqForm.mode === 'new_customer') {
+      payload.new_customer = {
+        name: enqForm.new_name,
+        contact_person: enqForm.new_contact,
+        phone: enqForm.new_phone,
+        email: enqForm.new_email,
+        city: enqForm.new_city,
+      };
+    } else {
+      payload.customer_id = enqForm.customer_id ? Number(enqForm.customer_id) : null;
+      payload.lead_id = enqForm.lead_id ? Number(enqForm.lead_id) : null;
+    }
+    const res = await api<{ enquiry_no: string }>('/crm/enquiries', { method: 'POST', body: JSON.stringify(payload) });
+    setShowEnqModal(false);
+    setEnqForm({ mode: 'new_customer', customer_id: '', lead_id: '', business_unit_id: '', subject: '', requirements: '', expected_close_date: '', new_name: '', new_contact: '', new_phone: '', new_email: '', new_city: '' });
+    notify(`Customer enquiry ${res.enquiry_no} logged.`);
+    setTab('enquiries');
+    loadAll();
+  };
+
+  const openQuoteFromEnquiry = (eq: any) => {
+    setQuoteForm({
+      customer_id: eq.customer_id ? String(eq.customer_id) : '',
+      business_unit_id: eq.business_unit_id ? String(eq.business_unit_id) : '',
+      enquiry_id: String(eq.id),
+      valid_until: '',
+      notes: eq.requirements || '',
+      description: eq.subject || '',
+      qty: 1,
+      unit_price: 100000,
+      gst_rate: 18,
+    });
+    setShowQuoteModal(true);
+  };
+
   const createQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     await api('/crm/quotations', {
@@ -85,13 +150,64 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
       body: JSON.stringify({
         customer_id: Number(quoteForm.customer_id),
         business_unit_id: quoteForm.business_unit_id ? Number(quoteForm.business_unit_id) : null,
+        enquiry_id: quoteForm.enquiry_id ? Number(quoteForm.enquiry_id) : null,
         valid_until: quoteForm.valid_until || undefined,
         notes: quoteForm.notes,
         items: [{ description: quoteForm.description, qty: Number(quoteForm.qty), unit_price: Number(quoteForm.unit_price), gst_rate: Number(quoteForm.gst_rate) }],
       }),
     });
     setShowQuoteModal(false);
+    setQuoteForm({ customer_id: '', business_unit_id: '', enquiry_id: '', valid_until: '', notes: '', description: '', qty: 1, unit_price: 100000, gst_rate: 18 });
     notify('Quotation created and submitted for approval.');
+    setTab('quotations');
+    loadAll();
+  };
+
+  const openSendModal = (q: any) => {
+    const cust = customers.find((c) => c.id === q.customer_id);
+    setSendModalQuote(q);
+    setSendForm({
+      channel: 'email',
+      recipient: cust?.email || cust?.phone || q.customer_name || '',
+      message: `Dear ${q.customer_name}, please find attached Quotation ${q.quotation_no} for INR ${Number(q.total_amount).toLocaleString('en-IN')}.`,
+    });
+  };
+
+  const sendQuotation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sendModalQuote) return;
+    await api(`/crm/quotations/${sendModalQuote.id}/send`, {
+      method: 'POST',
+      body: JSON.stringify(sendForm),
+    });
+    notify(`Quotation ${sendModalQuote.quotation_no} sent via ${sendForm.channel.toUpperCase()} & logged.`);
+    setSendModalQuote(null);
+    loadAll();
+  };
+
+  const logCommunication = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await api('/crm/communications', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: commForm.customer_id ? Number(commForm.customer_id) : null,
+        channel: commForm.channel,
+        summary: commForm.summary,
+        followup_date: commForm.followup_date || undefined,
+      }),
+    });
+    setShowCommModal(false);
+    setCommForm({ customer_id: '', channel: 'call', summary: '', followup_date: '' });
+    notify('Communication history logged.');
+    loadAll();
+  };
+
+  const updateDeliveryStatus = async (soId: number, delivery_status: string) => {
+    await api(`/crm/sales-orders/${soId}/delivery`, {
+      method: 'PATCH',
+      body: JSON.stringify({ delivery_status }),
+    });
+    notify('Sales order delivery status updated.');
     loadAll();
   };
 
@@ -121,7 +237,7 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-200/70 p-1">
-          {(['quotations', 'orders', 'leads', 'enquiries', 'customers', 'pipeline'] as const).map((t) => (
+          {(['enquiries', 'quotations', 'orders', 'leads', 'customers', 'communications', 'pipeline'] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -137,6 +253,9 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
         <div className="flex flex-wrap items-center gap-2">
           {can(user, 'crm', 'create') && (
             <>
+              <button onClick={() => setShowEnqModal(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100">
+                <Plus className="h-3.5 w-3.5" /> New Enquiry
+              </button>
               <button onClick={() => setShowLeadModal(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                 <Plus className="h-3.5 w-3.5" /> New Lead
               </button>
@@ -178,14 +297,31 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
                     <td className="py-2.5 pr-3"><StatusBadge status={q.approval_status} /></td>
                     <td className="py-2.5 pr-3"><StatusBadge status={q.status} /></td>
                     <td className="py-2.5">
-                      {q.approval_status === 'approved' && q.status !== 'converted' && can(user, 'crm', 'create') && (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
-                          onClick={() => convertToOrder(q.id)}
-                          className="inline-flex items-center gap-1 rounded bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                          onClick={() => downloadFile(`/crm/quotations/${q.id}/pdf`, `${q.quotation_no}.pdf`)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          title="Download Quotation PDF"
                         >
-                          Convert to SO <ArrowRight className="h-3 w-3" />
+                          <Download className="h-3 w-3" /> PDF
                         </button>
-                      )}
+                        {can(user, 'crm', 'edit') && (
+                          <button
+                            onClick={() => openSendModal(q)}
+                            className="inline-flex items-center gap-1 rounded bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            <Send className="h-3 w-3" /> {q.status === 'sent' ? 'Resend' : 'Send'}
+                          </button>
+                        )}
+                        {q.approval_status === 'approved' && q.status !== 'converted' && can(user, 'crm', 'create') && (
+                          <button
+                            onClick={() => convertToOrder(q.id)}
+                            className="inline-flex items-center gap-1 rounded bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                          >
+                            Convert to SO <ArrowRight className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -217,7 +353,22 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
                     <td className="py-2.5 pr-3">{so.customer_name}</td>
                     <td className="py-2.5 pr-3 tabular-nums">{so.order_date}</td>
                     <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">{formatInr(so.total_amount)}</td>
-                    <td className="py-2.5 pr-3"><StatusBadge status={so.delivery_status} /></td>
+                    <td className="py-2.5 pr-3">
+                      {can(user, 'crm', 'edit') ? (
+                        <select
+                          value={so.delivery_status}
+                          onChange={(e) => updateDeliveryStatus(so.id, e.target.value)}
+                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium"
+                        >
+                          <option value="pending">pending</option>
+                          <option value="in_production">in_production</option>
+                          <option value="dispatched">dispatched</option>
+                          <option value="delivered">delivered</option>
+                        </select>
+                      ) : (
+                        <StatusBadge status={so.delivery_status} />
+                      )}
+                    </td>
                     <td className="py-2.5 pr-3 text-slate-600">{so.salesperson_name || '-'}</td>
                     <td className="py-2.5">
                       {can(user, 'crm', 'create') && (
@@ -285,7 +436,17 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
       )}
 
       {tab === 'enquiries' && (
-        <SectionCard title="Technical Enquiries">
+        <SectionCard
+          title="Customer Enquiries & Technical Intake"
+          subtitle="Log customer approaches and generate commercial quotations directly"
+          actions={
+            can(user, 'crm', 'create') && (
+              <button onClick={() => setShowEnqModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+                <Plus className="h-3 w-3" /> Log Enquiry
+              </button>
+            )
+          }
+        >
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500">
@@ -294,7 +455,8 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
                   <th className="py-2.5 pr-3">Subject</th>
                   <th className="py-2.5 pr-3">Customer / Lead</th>
                   <th className="py-2.5 pr-3">Requirements</th>
-                  <th className="py-2.5">Status</th>
+                  <th className="py-2.5 pr-3">Status</th>
+                  <th className="py-2.5">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -304,7 +466,17 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
                     <td className="py-2.5 pr-3 font-medium text-slate-900">{eq.subject}</td>
                     <td className="py-2.5 pr-3">{eq.customer_name || eq.lead_company || '-'}</td>
                     <td className="py-2.5 pr-3 text-slate-600">{eq.requirements}</td>
-                    <td className="py-2.5"><StatusBadge status={eq.status} /></td>
+                    <td className="py-2.5 pr-3"><StatusBadge status={eq.status} /></td>
+                    <td className="py-2.5">
+                      {can(user, 'crm', 'create') && (
+                        <button
+                          onClick={() => openQuoteFromEnquiry(eq)}
+                          className="inline-flex items-center gap-1 rounded bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                        >
+                          Prepare Quote <ArrowRight className="h-3 w-3" />
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -351,6 +523,44 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
                     <td className="py-2.5 pr-3">{c.city}</td>
                     <td className="py-2.5 pr-3 text-right tabular-nums">{formatInr(c.credit_limit)}</td>
                     <td className="py-2.5 text-right tabular-nums font-semibold text-amber-700">{formatInr(c.outstanding_balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      )}
+
+      {tab === 'communications' && (
+        <SectionCard
+          title="Customer Communication History & Follow-ups"
+          actions={
+            can(user, 'crm', 'create') && (
+              <button onClick={() => setShowCommModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+                <MessageSquare className="h-3 w-3" /> Log Interaction
+              </button>
+            )
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 text-slate-500">
+                <tr>
+                  <th className="py-2.5 pr-3">Channel</th>
+                  <th className="py-2.5 pr-3">Customer</th>
+                  <th className="py-2.5 pr-3">Summary</th>
+                  <th className="py-2.5 pr-3">Next Follow-up</th>
+                  <th className="py-2.5">Logged By</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {communications.map((cm) => (
+                  <tr key={cm.id}>
+                    <td className="py-2.5 pr-3 uppercase font-semibold text-slate-700">{cm.channel}</td>
+                    <td className="py-2.5 pr-3 font-medium text-slate-900">{cm.customer_name || '-'}</td>
+                    <td className="py-2.5 pr-3 text-slate-700">{cm.summary}</td>
+                    <td className="py-2.5 pr-3 tabular-nums">{cm.followup_date || '-'}</td>
+                    <td className="py-2.5 text-slate-600">{cm.logged_by_name || '-'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -408,6 +618,11 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
 
       <Modal open={showQuoteModal} onClose={() => setShowQuoteModal(false)} title="Create Quotation (Submits for Approval)">
         <form onSubmit={createQuote} className="space-y-3 text-xs">
+          {quoteForm.enquiry_id && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] text-sky-900">
+              Preparing quotation against Enquiry #{quoteForm.enquiry_id} (will mark enquiry as Quoted)
+            </div>
+          )}
           <select required value={quoteForm.customer_id} onChange={(e) => setQuoteForm({ ...quoteForm, customer_id: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
             <option value="">Select Customer</option>
             {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -424,6 +639,85 @@ export const CrmPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> = ({
           </div>
           <input placeholder="Commercial Terms / Notes" value={quoteForm.notes} onChange={(e) => setQuoteForm({ ...quoteForm, notes: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
           <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Create &amp; Submit Quotation</button>
+        </form>
+      </Modal>
+
+      <Modal open={showEnqModal} onClose={() => setShowEnqModal(false)} title="Log Customer Enquiry">
+        <form onSubmit={createEnquiry} className="space-y-3 text-xs">
+          <div className="flex gap-2 rounded-lg bg-slate-100 p-1">
+            <button type="button" onClick={() => setEnqForm({ ...enqForm, mode: 'new_customer' })} className={`flex-1 rounded-md py-1.5 font-semibold ${enqForm.mode === 'new_customer' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}>
+              New Approaching Customer
+            </button>
+            <button type="button" onClick={() => setEnqForm({ ...enqForm, mode: 'existing' })} className={`flex-1 rounded-md py-1.5 font-semibold ${enqForm.mode === 'existing' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}>
+              Existing Customer / Lead
+            </button>
+          </div>
+          {enqForm.mode === 'new_customer' ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              <input required placeholder="Customer / Company Name" value={enqForm.new_name} onChange={(e) => setEnqForm({ ...enqForm, new_name: e.target.value })} className="col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+              <input placeholder="Contact Person" value={enqForm.new_contact} onChange={(e) => setEnqForm({ ...enqForm, new_contact: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input placeholder="Phone / WhatsApp" value={enqForm.new_phone} onChange={(e) => setEnqForm({ ...enqForm, new_phone: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input placeholder="Email" value={enqForm.new_email} onChange={(e) => setEnqForm({ ...enqForm, new_email: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input placeholder="City" value={enqForm.new_city} onChange={(e) => setEnqForm({ ...enqForm, new_city: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <select value={enqForm.customer_id} onChange={(e) => setEnqForm({ ...enqForm, customer_id: e.target.value })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <option value="">Select Existing Customer</option>
+                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <select value={enqForm.lead_id} onChange={(e) => setEnqForm({ ...enqForm, lead_id: e.target.value })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <option value="">Or Link Lead (optional)</option>
+                {leads.map((l) => <option key={l.id} value={l.id}>{l.company_name}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2.5">
+            <select value={enqForm.business_unit_id} onChange={(e) => setEnqForm({ ...enqForm, business_unit_id: e.target.value })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Business Unit</option>
+              {orgMeta?.businessUnits.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+            <input type="date" value={enqForm.expected_close_date} onChange={(e) => setEnqForm({ ...enqForm, expected_close_date: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <input required placeholder="Enquiry Subject (e.g. 150 KLD STP Plant Requirement)" value={enqForm.subject} onChange={(e) => setEnqForm({ ...enqForm, subject: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <textarea rows={3} placeholder="Technical Requirements & Site Scope" value={enqForm.requirements} onChange={(e) => setEnqForm({ ...enqForm, requirements: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Save Customer Enquiry</button>
+        </form>
+      </Modal>
+
+      <Modal open={!!sendModalQuote} onClose={() => setSendModalQuote(null)} title={sendModalQuote ? `Send Quotation ${sendModalQuote.quotation_no}` : 'Send Quotation'}>
+        <form onSubmit={sendQuotation} className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <select value={sendForm.channel} onChange={(e) => setSendForm({ ...sendForm, channel: e.target.value as any })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="email">Email Dispatch</option>
+              <option value="whatsapp">WhatsApp Dispatch</option>
+              <option value="manual">Manual / In-Person</option>
+            </select>
+            <input required placeholder="Recipient Email / Phone" value={sendForm.recipient} onChange={(e) => setSendForm({ ...sendForm, recipient: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <textarea required rows={3} placeholder="Covering message sent with quotation..." value={sendForm.message} onChange={(e) => setSendForm({ ...sendForm, message: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="submit" className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-700">Send Quotation &amp; Log Dispatch</button>
+        </form>
+      </Modal>
+
+      <Modal open={showCommModal} onClose={() => setShowCommModal(false)} title="Log Customer Communication">
+        <form onSubmit={logCommunication} className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <select required value={commForm.customer_id} onChange={(e) => setCommForm({ ...commForm, customer_id: e.target.value })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Select Customer</option>
+              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <select value={commForm.channel} onChange={(e) => setCommForm({ ...commForm, channel: e.target.value as any })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="call">Phone Call</option>
+              <option value="email">Email</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="meeting">Meeting</option>
+              <option value="site_visit">Site Visit</option>
+            </select>
+          </div>
+          <textarea required rows={3} placeholder="Discussion summary & next steps..." value={commForm.summary} onChange={(e) => setCommForm({ ...commForm, summary: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <input type="date" value={commForm.followup_date} onChange={(e) => setCommForm({ ...commForm, followup_date: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Save Communication Log</button>
         </form>
       </Modal>
     </div>

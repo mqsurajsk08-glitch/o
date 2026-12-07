@@ -272,6 +272,86 @@ projectsRouter.post('/:id/site-reports', requirePermission('projects', 'edit'), 
   }
 });
 
+projectsRouter.post('/:id/milestones', requirePermission('projects', 'edit'), async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    const cid = req.user!.companyId;
+    const proj = await db.get('SELECT id FROM projects WHERE id = ? AND company_id = ?', projectId, cid);
+    if (!proj) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const data = z
+      .object({
+        title: z.string().min(2),
+        due_date: z.string().optional(),
+        weight_pct: z.number().min(0).max(100).default(20),
+      })
+      .parse(req.body);
+    const r = await db.run(
+      `INSERT INTO project_milestones (project_id, title, due_date, weight_pct, status) VALUES (?, ?, ?, ?, 'pending')`,
+      projectId,
+      data.title,
+      data.due_date ?? null,
+      data.weight_pct
+    );
+    res.status(201).json({ id: r.lastInsertRowid });
+  } catch (err) {
+    if (handleZodError(res, err)) return;
+    res.status(500).json({ error: 'Failed to add milestone' });
+  }
+});
+
+projectsRouter.patch('/:id/milestones/:milestoneId', requirePermission('projects', 'edit'), async (req, res) => {
+  const projectId = Number(req.params.id);
+  const milestoneId = Number(req.params.milestoneId);
+  const cid = req.user!.companyId;
+  const proj = await db.get('SELECT id FROM projects WHERE id = ? AND company_id = ?', projectId, cid);
+  if (!proj) {
+    res.status(404).json({ error: 'Project not found' });
+    return;
+  }
+  const status = String(req.body.status || 'completed');
+  await db.run(
+    `UPDATE project_milestones SET status = ?, completed_at = CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id = ? AND project_id = ?`,
+    status,
+    status,
+    milestoneId,
+    projectId
+  );
+  res.json({ ok: true });
+});
+
+projectsRouter.post('/:id/contractors', requirePermission('projects', 'edit'), async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    const cid = req.user!.companyId;
+    const proj = await db.get('SELECT id FROM projects WHERE id = ? AND company_id = ?', projectId, cid);
+    if (!proj) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const data = z
+      .object({
+        contractor_name: z.string().min(2),
+        scope: z.string().optional(),
+        contract_amount: z.number().nonnegative().default(0),
+      })
+      .parse(req.body);
+    const r = await db.run(
+      `INSERT INTO project_contractors (project_id, contractor_name, scope, contract_amount, paid_amount, status) VALUES (?, ?, ?, ?, 0, 'active')`,
+      projectId,
+      data.contractor_name,
+      data.scope ?? '',
+      data.contract_amount
+    );
+    res.status(201).json({ id: r.lastInsertRowid });
+  } catch (err) {
+    if (handleZodError(res, err)) return;
+    res.status(500).json({ error: 'Failed to add contractor' });
+  }
+});
+
 projectsRouter.post('/:id/complete', requirePermission('projects', 'approve'), async (req, res) => {
   const projectId = Number(req.params.id);
   const cid = req.user!.companyId;

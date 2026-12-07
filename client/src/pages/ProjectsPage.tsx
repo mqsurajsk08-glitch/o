@@ -15,6 +15,8 @@ export const ProjectsPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }>
   const [showNewModal, setShowNewModal] = useState(false);
   const [newForm, setNewForm] = useState({ name: '', customer_id: '', business_unit_id: '', start_date: new Date().toISOString().slice(0, 10), contract_value: 2500000, approved_budget: 1800000 });
   const [taskTitle, setTaskTitle] = useState('');
+  const [mileForm, setMileForm] = useState({ title: '', due_date: '', weight_pct: 20 });
+  const [contrForm, setContrForm] = useState({ contractor_name: '', scope: '', contract_amount: 0 });
   const [expForm, setExpForm] = useState({ expense_type: 'site', description: '', amount: 0 });
   const [siteForm, setSiteForm] = useState({ progress_pct: 75, summary: '', issues: '' });
 
@@ -175,11 +177,85 @@ export const ProjectsPage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }>
                   <div key={m.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
                     <div>
                       <span className="font-semibold text-slate-900">{m.title}</span>
-                      <span className="ml-2 text-slate-500">({m.weight_pct}% • Due {m.due_date})</span>
+                      <span className="ml-2 text-slate-500">({m.weight_pct}% • Due {m.due_date || 'TBD'})</span>
                     </div>
-                    <StatusBadge status={m.status} />
+                    {can(user, 'projects', 'edit') ? (
+                      <select
+                        value={m.status}
+                        onChange={async (e) => {
+                          await api(`/projects/${detail.project.id}/milestones/${m.id}`, { method: 'PATCH', body: JSON.stringify({ status: e.target.value }) });
+                          loadDetail(detail.project.id);
+                        }}
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px]"
+                      >
+                        <option value="pending">pending</option>
+                        <option value="in_progress">in_progress</option>
+                        <option value="completed">completed</option>
+                      </select>
+                    ) : (
+                      <StatusBadge status={m.status} />
+                    )}
                   </div>
                 ))}
+
+                {can(user, 'projects', 'edit') && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!mileForm.title.trim()) return;
+                      await api(`/projects/${detail.project.id}/milestones`, {
+                        method: 'POST',
+                        body: JSON.stringify({ ...mileForm, weight_pct: Number(mileForm.weight_pct), due_date: mileForm.due_date || undefined }),
+                      });
+                      setMileForm({ title: '', due_date: '', weight_pct: 20 });
+                      notify('Milestone added.');
+                      loadDetail(detail.project.id);
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
+                  >
+                    <input required placeholder="New Milestone..." value={mileForm.title} onChange={(e) => setMileForm({ ...mileForm, title: e.target.value })} className="sm:col-span-2 rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                    <input type="date" value={mileForm.due_date} onChange={(e) => setMileForm({ ...mileForm, due_date: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1.5" />
+                    <div className="flex gap-1">
+                      <input type="number" min={1} max={100} value={mileForm.weight_pct} onChange={(e) => setMileForm({ ...mileForm, weight_pct: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-2 py-1.5" title="Weight %" />
+                      <button type="submit" className="rounded-lg bg-slate-900 px-2.5 font-semibold text-white">+</button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="border-t border-slate-100 pt-3">
+                  <p className="text-xs font-semibold text-slate-700 mb-2">Contractors</p>
+                  {can(user, 'projects', 'edit') && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!contrForm.contractor_name.trim()) return;
+                        await api(`/projects/${detail.project.id}/contractors`, {
+                          method: 'POST',
+                          body: JSON.stringify({ ...contrForm, contract_amount: Number(contrForm.contract_amount) }),
+                        });
+                        setContrForm({ contractor_name: '', scope: '', contract_amount: 0 });
+                        notify('Contractor added to project.');
+                        loadDetail(detail.project.id);
+                      }}
+                      className="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-2 text-xs"
+                    >
+                      <input required placeholder="Contractor name" value={contrForm.contractor_name} onChange={(e) => setContrForm({ ...contrForm, contractor_name: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                      <input placeholder="Scope of work" value={contrForm.scope} onChange={(e) => setContrForm({ ...contrForm, scope: e.target.value })} className="sm:col-span-2 rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                      <div className="flex gap-1">
+                        <input type="number" min={0} placeholder="Amount" value={contrForm.contract_amount || ''} onChange={(e) => setContrForm({ ...contrForm, contract_amount: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-2 py-1.5" />
+                        <button type="submit" className="rounded-lg bg-slate-900 px-2.5 font-semibold text-white">+</button>
+                      </div>
+                    </form>
+                  )}
+                  <div className="space-y-1">
+                    {detail.contractors?.map((c: any) => (
+                      <div key={c.id} className="flex justify-between rounded bg-slate-50 px-2.5 py-1.5 text-xs">
+                        <span><strong>{c.contractor_name}</strong>{c.scope ? ` — ${c.scope}` : ''}</span>
+                        <span className="font-semibold tabular-nums">{formatInr(c.contract_amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="border-t border-slate-100 pt-3">
                   <p className="text-xs font-semibold text-slate-700 mb-2">Tasks</p>

@@ -243,4 +243,85 @@ describe('Omneity ERP — End-to-End API & Security Suite', () => {
     const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
     assert.equal(pdfBuf.subarray(0, 4).toString(), '%PDF');
   });
+
+  it('6. Executes Approaching Customer Enquiry -> Quotation -> Send -> PDF & Project Milestones', async () => {
+    const salesToken = await loginAs('sales@omneity-demo.in');
+    const dirToken = await loginAs('director@omneity-demo.in');
+
+    // Approaching new customer logs an enquiry inline
+    const enqRes = await reqJson('/api/crm/enquiries', salesToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        business_unit_id: 2,
+        subject: '150 KLD ETP + RO Turnkey Plant',
+        requirements: 'Zero liquid discharge skid with PLC automation',
+        new_customer: {
+          name: 'Apex Textile Mills Pvt Ltd',
+          contact_person: 'Vikram Patel',
+          phone: '+91-9876501234',
+          email: 'vikram@apextextiles.in',
+          city: 'Surat',
+        },
+      }),
+    });
+    assert.equal(enqRes.status, 201);
+    assert.ok(enqRes.body.enquiry_no.startsWith('ENQ-'));
+    assert.ok(enqRes.body.customer_id);
+
+    // Prepare Quotation directly from Enquiry
+    const qtRes = await reqJson('/api/crm/quotations', salesToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: enqRes.body.customer_id,
+        business_unit_id: 2,
+        enquiry_id: enqRes.body.id,
+        notes: '30% advance, 60 days delivery',
+        items: [{ description: '150 KLD ETP + RO Skid', qty: 1, unit_price: 1200000, gst_rate: 18 }],
+      }),
+    });
+    assert.equal(qtRes.status, 201);
+
+    // Verify enquiry transitioned to 'quoted'
+    const enqList = await reqJson('/api/crm/enquiries', salesToken);
+    const updatedEnq = enqList.body.enquiries.find((e: any) => e.id === enqRes.body.id);
+    assert.equal(updatedEnq.status, 'quoted');
+
+    // Approve & Send Quotation
+    const appList = await reqJson('/api/approvals?status=pending', dirToken);
+    const qtApp = appList.body.approvals.find((a: any) => a.entity_ref === qtRes.body.quotation_no);
+    assert.ok(qtApp);
+    await reqJson(`/api/approvals/${qtApp.id}/decision`, dirToken, {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'approved' }),
+    });
+
+    const sendRes = await reqJson(`/api/crm/quotations/${qtRes.body.id}/send`, salesToken, {
+      method: 'POST',
+      body: JSON.stringify({ channel: 'email', recipient: 'vikram@apextextiles.in' }),
+    });
+    assert.equal(sendRes.status, 200);
+    assert.equal(sendRes.body.status, 'sent');
+
+    // Download Quotation PDF
+    const qtPdfRes = await fetch(`${baseUrl}/api/crm/quotations/${qtRes.body.id}/pdf`, {
+      headers: { Authorization: `Bearer ${salesToken}` },
+    });
+    assert.equal(qtPdfRes.status, 200);
+    assert.match(qtPdfRes.headers.get('content-type') || '', /pdf/);
+    const qtPdfBuf = Buffer.from(await qtPdfRes.arrayBuffer());
+    assert.equal(qtPdfBuf.subarray(0, 4).toString(), '%PDF');
+
+    // Project Milestone & Contractor endpoints
+    const milRes = await reqJson('/api/projects/1/milestones', dirToken, {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Site Commissioning Sign-off', weight_pct: 15 }),
+    });
+    assert.equal(milRes.status, 201);
+
+    const contrRes = await reqJson('/api/projects/1/contractors', dirToken, {
+      method: 'POST',
+      body: JSON.stringify({ contractor_name: 'Narmada Piping Engineers', scope: 'SS316 Header Piping', contract_amount: 145000 }),
+    });
+    assert.equal(contrRes.status, 201);
+  });
 });

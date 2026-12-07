@@ -10,24 +10,32 @@ export const FinancePage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> 
   const [invoices, setInvoices] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
 
   const [payInv, setPayInv] = useState<any | null>(null);
   const [payForm, setPayForm] = useState({ bank_account_id: '', amount: 0, payment_mode: 'NEFT', reference_no: '' });
   const [showExpModal, setShowExpModal] = useState(false);
+  const [showInvModal, setShowInvModal] = useState(false);
   const [expForm, setExpForm] = useState({ category: 'Plant Utilities', description: '', amount: 0, gst_amount: 0, department_id: '' });
+  const [invForm, setInvForm] = useState({ invoice_type: 'sales' as 'sales' | 'purchase', customer_id: '', vendor_id: '', business_unit_id: '', invoice_date: new Date().toISOString().slice(0, 10), due_date: '', subtotal: 100000, gst_rate: 18, is_interstate: false });
 
   const loadAll = useCallback(async () => {
-    const [ov, inv, pay, exp] = await Promise.all([
+    const [ov, inv, pay, exp, custRes, vendRes] = await Promise.all([
       api<any>('/finance/overview'),
       api<{ invoices: any[] }>('/finance/invoices'),
       api<{ payments: any[] }>('/finance/payments'),
       api<{ expenses: any[] }>('/finance/expenses'),
+      api<{ customers: any[] }>('/crm/customers').catch(() => ({ customers: [] })),
+      api<{ vendors: any[] }>('/purchase/vendors').catch(() => ({ vendors: [] })),
     ]);
     setOverview(ov);
     setInvoices(inv.invoices);
     setPayments(pay.payments);
     setExpenses(exp.expenses);
+    setCustomers(custRes.customers);
+    setVendors(vendRes.vendors);
   }, []);
 
   useEffect(() => {
@@ -78,6 +86,28 @@ export const FinancePage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> 
     loadAll();
   };
 
+  const createInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await api<{ invoice_no: string }>('/finance/invoices', {
+      method: 'POST',
+      body: JSON.stringify({
+        invoice_type: invForm.invoice_type,
+        customer_id: invForm.invoice_type === 'sales' && invForm.customer_id ? Number(invForm.customer_id) : null,
+        vendor_id: invForm.invoice_type === 'purchase' && invForm.vendor_id ? Number(invForm.vendor_id) : null,
+        business_unit_id: invForm.business_unit_id ? Number(invForm.business_unit_id) : null,
+        invoice_date: invForm.invoice_date,
+        due_date: invForm.due_date || undefined,
+        subtotal: Number(invForm.subtotal),
+        gst_rate: Number(invForm.gst_rate),
+        is_interstate: invForm.is_interstate,
+      }),
+    });
+    setShowInvModal(false);
+    notify(`Invoice ${res.invoice_no} generated.`);
+    setTab('invoices');
+    loadAll();
+  };
+
   return (
     <div className="space-y-5">
       {msg && <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-900">{msg}</div>}
@@ -98,9 +128,14 @@ export const FinancePage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> 
         </div>
 
         {can(user, 'finance', 'create') && (
-          <button onClick={() => setShowExpModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">
-            <Plus className="h-3.5 w-3.5" /> Submit Expense Claim
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => setShowInvModal(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <Plus className="h-3.5 w-3.5" /> New Invoice
+            </button>
+            <button onClick={() => setShowExpModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">
+              <Plus className="h-3.5 w-3.5" /> Submit Expense Claim
+            </button>
+          </div>
         )}
       </div>
 
@@ -304,6 +339,45 @@ export const FinancePage: React.FC<{ user: AuthUser; orgMeta: OrgMeta | null }> 
             {orgMeta?.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
           <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Submit for Approval</button>
+        </form>
+      </Modal>
+
+      <Modal open={showInvModal} onClose={() => setShowInvModal(false)} title="Create Sales / Purchase GST Invoice">
+        <form onSubmit={createInvoice} className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <select value={invForm.invoice_type} onChange={(e) => setInvForm({ ...invForm, invoice_type: e.target.value as any })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="sales">Sales Invoice (AR)</option>
+              <option value="purchase">Purchase Invoice (AP)</option>
+            </select>
+            <select value={invForm.business_unit_id} onChange={(e) => setInvForm({ ...invForm, business_unit_id: e.target.value })} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Business Unit</option>
+              {orgMeta?.businessUnits.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </div>
+          {invForm.invoice_type === 'sales' ? (
+            <select required value={invForm.customer_id} onChange={(e) => setInvForm({ ...invForm, customer_id: e.target.value })} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Select Customer</option>
+              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          ) : (
+            <select required value={invForm.vendor_id} onChange={(e) => setInvForm({ ...invForm, vendor_id: e.target.value })} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Select Vendor</option>
+              {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <input type="date" required value={invForm.invoice_date} onChange={(e) => setInvForm({ ...invForm, invoice_date: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="date" value={invForm.due_date} onChange={(e) => setInvForm({ ...invForm, due_date: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <input type="number" min={1} required placeholder="Taxable Subtotal (INR)" value={invForm.subtotal} onChange={(e) => setInvForm({ ...invForm, subtotal: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="number" min={0} max={28} required placeholder="GST %" value={invForm.gst_rate} onChange={(e) => setInvForm({ ...invForm, gst_rate: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <label className="flex items-center gap-2 font-semibold text-slate-700">
+            <input type="checkbox" checked={invForm.is_interstate} onChange={(e) => setInvForm({ ...invForm, is_interstate: e.target.checked })} />
+            Interstate Supply (Apply IGST instead of CGST + SGST)
+          </label>
+          <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Generate Invoice</button>
         </form>
       </Modal>
     </div>

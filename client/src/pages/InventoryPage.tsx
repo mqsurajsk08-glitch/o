@@ -15,10 +15,12 @@ export const InventoryPage: React.FC<{ user: AuthUser }> = ({ user }) => {
 
   const [showItemModal, setShowItemModal] = useState(false);
   const [showMoveModal, setShowMoveModal] = useState(false);
+  const [showWhModal, setShowWhModal] = useState(false);
   const [qrItem, setQrItem] = useState<any | null>(null);
 
   const [itemForm, setItemForm] = useState({ sku: '', name: '', category: '', item_type: 'raw_material', unit: 'PCS', hsn_code: '', reorder_level: 10, min_stock: 5, standard_cost: 0, selling_price: 0 });
   const [moveForm, setMoveForm] = useState({ item_id: '', warehouse_id: '', to_warehouse_id: '', movement_type: 'transfer', qty: 1, batch_no: '', notes: '' });
+  const [whForm, setWhForm] = useState({ code: '', name: '', location: '' });
 
   const loadAll = useCallback(async () => {
     const [it, st, mv, wh] = await Promise.all([
@@ -47,6 +49,15 @@ export const InventoryPage: React.FC<{ user: AuthUser }> = ({ user }) => {
     await api('/inventory/items', { method: 'POST', body: JSON.stringify(itemForm) });
     setShowItemModal(false);
     notify('Item SKU created with barcode & QR payload.');
+    loadAll();
+  };
+
+  const createWarehouse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await api('/inventory/warehouses', { method: 'POST', body: JSON.stringify(whForm) });
+    setShowWhModal(false);
+    setWhForm({ code: '', name: '', location: '' });
+    notify('Warehouse registered.');
     loadAll();
   };
 
@@ -94,9 +105,14 @@ export const InventoryPage: React.FC<{ user: AuthUser }> = ({ user }) => {
 
         <div className="flex flex-wrap gap-2">
           {can(user, 'inventory', 'create') && (
-            <button onClick={() => setShowItemModal(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-              <Plus className="h-3.5 w-3.5" /> Add SKU
-            </button>
+            <>
+              <button onClick={() => setShowWhModal(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                <Plus className="h-3.5 w-3.5" /> Add Warehouse
+              </button>
+              <button onClick={() => setShowItemModal(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                <Plus className="h-3.5 w-3.5" /> Add SKU
+              </button>
+            </>
           )}
           {can(user, 'inventory', 'edit') && (
             <button onClick={() => setShowMoveModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
@@ -311,6 +327,17 @@ export const InventoryPage: React.FC<{ user: AuthUser }> = ({ user }) => {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={showWhModal} onClose={() => setShowWhModal(false)} title="Register Warehouse">
+        <form onSubmit={createWarehouse} className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <input required placeholder="Code (e.g. WH-BLR-02)" value={whForm.code} onChange={(e) => setWhForm({ ...whForm, code: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input required placeholder="Warehouse Name" value={whForm.name} onChange={(e) => setWhForm({ ...whForm, name: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <input placeholder="Location / City" value={whForm.location} onChange={(e) => setWhForm({ ...whForm, location: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Save Warehouse</button>
+        </form>
       </Modal>
     </div>
   );

@@ -10,25 +10,30 @@ export const ProductionPage: React.FC<{ user: AuthUser }> = ({ user }) => {
   const [boms, setBoms] = useState<any[]>([]);
   const [machines, setMachines] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [items, setItems] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
 
   const [showWoModal, setShowWoModal] = useState(false);
+  const [showBomModal, setShowBomModal] = useState(false);
   const [outputWo, setOutputWo] = useState<any | null>(null);
 
   const [woForm, setWoForm] = useState({ bom_id: '', machine_id: '', planned_qty: 10, planned_start: '', planned_end: '' });
+  const [bomForm, setBomForm] = useState({ bom_code: '', name: '', finished_item_id: '', standard_batch_qty: 1, labor_cost_per_unit: 500, overhead_cost_per_unit: 250, component_item_id: '', qty_per_batch: 1, wastage_pct: 2 });
   const [outForm, setOutForm] = useState({ actual_qty: 0, rejected_qty: 0, wastage_qty: 0, labor_hours: 8, labor_cost: 5000, material_cost: 25000, status: 'in_progress', transfer_to_warehouse_id: '' });
 
   const loadAll = useCallback(async () => {
-    const [wo, b, m, w] = await Promise.all([
+    const [wo, b, m, w, it] = await Promise.all([
       api<{ workOrders: any[] }>('/production/work-orders'),
       api<{ boms: any[] }>('/production/boms'),
       api<{ machines: any[] }>('/operations/machines').catch(() => ({ machines: [] })),
       api<{ warehouses: any[] }>('/inventory/warehouses').catch(() => ({ warehouses: [] })),
+      api<{ items: any[] }>('/inventory/items').catch(() => ({ items: [] })),
     ]);
     setWorkOrders(wo.workOrders);
     setBoms(b.boms);
     setMachines(m.machines);
     setWarehouses(w.warehouses);
+    setItems(it.items);
   }, []);
 
   useEffect(() => {
@@ -38,6 +43,26 @@ export const ProductionPage: React.FC<{ user: AuthUser }> = ({ user }) => {
   const notify = (t: string) => {
     setMsg(t);
     setTimeout(() => setMsg(''), 4000);
+  };
+
+  const createBom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await api('/production/boms', {
+      method: 'POST',
+      body: JSON.stringify({
+        bom_code: bomForm.bom_code,
+        name: bomForm.name,
+        finished_item_id: Number(bomForm.finished_item_id),
+        standard_batch_qty: Number(bomForm.standard_batch_qty),
+        labor_cost_per_unit: Number(bomForm.labor_cost_per_unit),
+        overhead_cost_per_unit: Number(bomForm.overhead_cost_per_unit),
+        components: [{ item_id: Number(bomForm.component_item_id), qty_per_batch: Number(bomForm.qty_per_batch), wastage_pct: Number(bomForm.wastage_pct) }],
+      }),
+    });
+    setShowBomModal(false);
+    setBomForm({ bom_code: '', name: '', finished_item_id: '', standard_batch_qty: 1, labor_cost_per_unit: 500, overhead_cost_per_unit: 250, component_item_id: '', qty_per_batch: 1, wastage_pct: 2 });
+    notify('Bill of Materials (BOM) created.');
+    loadAll();
   };
 
   const createWo = async (e: React.FormEvent) => {
@@ -93,9 +118,14 @@ export const ProductionPage: React.FC<{ user: AuthUser }> = ({ user }) => {
         </div>
 
         {can(user, 'production', 'create') && (
-          <button onClick={() => setShowWoModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
-            <Plus className="h-3.5 w-3.5" /> Schedule Work Order
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => setShowBomModal(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <Plus className="h-3.5 w-3.5" /> New BOM
+            </button>
+            <button onClick={() => setShowWoModal(true)} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+              <Plus className="h-3.5 w-3.5" /> Schedule Work Order
+            </button>
+          </div>
         )}
       </div>
 
@@ -242,6 +272,36 @@ export const ProductionPage: React.FC<{ user: AuthUser }> = ({ user }) => {
             </select>
           )}
           <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Save Production Progress</button>
+        </form>
+      </Modal>
+
+      <Modal open={showBomModal} onClose={() => setShowBomModal(false)} title="Create Bill of Materials (BOM)">
+        <form onSubmit={createBom} className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <input required placeholder="BOM Code (e.g. BOM-HYD-10)" value={bomForm.bom_code} onChange={(e) => setBomForm({ ...bomForm, bom_code: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input required placeholder="BOM Title" value={bomForm.name} onChange={(e) => setBomForm({ ...bomForm, name: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <select required value={bomForm.finished_item_id} onChange={(e) => setBomForm({ ...bomForm, finished_item_id: e.target.value })} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <option value="">Finished Goods SKU</option>
+            {items.map((it) => <option key={it.id} value={it.id}>{it.sku} — {it.name}</option>)}
+          </select>
+          <div className="grid grid-cols-3 gap-3">
+            <input type="number" min={1} required placeholder="Batch Qty" value={bomForm.standard_batch_qty} onChange={(e) => setBomForm({ ...bomForm, standard_batch_qty: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="number" min={0} placeholder="Labor / Unit" value={bomForm.labor_cost_per_unit} onChange={(e) => setBomForm({ ...bomForm, labor_cost_per_unit: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="number" min={0} placeholder="Overhead / Unit" value={bomForm.overhead_cost_per_unit} onChange={(e) => setBomForm({ ...bomForm, overhead_cost_per_unit: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+            <div className="font-semibold text-slate-700">Primary Raw Material Component</div>
+            <select required value={bomForm.component_item_id} onChange={(e) => setBomForm({ ...bomForm, component_item_id: e.target.value })} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Select Component SKU</option>
+              {items.map((it) => <option key={it.id} value={it.id}>{it.sku} — {it.name}</option>)}
+            </select>
+            <div className="grid grid-cols-2 gap-3">
+              <input type="number" min={0.1} step="0.1" required placeholder="Qty per Batch" value={bomForm.qty_per_batch} onChange={(e) => setBomForm({ ...bomForm, qty_per_batch: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2 bg-white" />
+              <input type="number" min={0} max={50} placeholder="Wastage %" value={bomForm.wastage_pct} onChange={(e) => setBomForm({ ...bomForm, wastage_pct: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2 bg-white" />
+            </div>
+          </div>
+          <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Save BOM</button>
         </form>
       </Modal>
     </div>

@@ -18,10 +18,12 @@ export const PurchasePage: React.FC<{ user: AuthUser }> = ({ user }) => {
   const [showPrModal, setShowPrModal] = useState(false);
   const [showPoModal, setShowPoModal] = useState(false);
   const [showGrnModal, setShowGrnModal] = useState(false);
+  const [quotePr, setQuotePr] = useState<any | null>(null);
 
   const [vendorForm, setVendorForm] = useState({ name: '', gstin: '', contact_person: '', phone: '', category: '' });
   const [prForm, setPrForm] = useState({ description: '', item_id: '', qty: 10, estimated_unit_cost: 5000, priority: 'normal', notes: '' });
-  const [poForm, setPoForm] = useState({ vendor_id: '', item_id: '', description: '', qty: 10, unit_price: 5000, gst_rate: 18 });
+  const [poForm, setPoForm] = useState({ vendor_id: '', pr_id: '', item_id: '', description: '', qty: 10, unit_price: 5000, gst_rate: 18 });
+  const [vQuoteForm, setVQuoteForm] = useState({ vendor_id: '', quote_ref: '', quoted_amount: 50000, lead_time_days: 7, payment_terms: 'Net 30', is_selected: true, notes: '' });
   const [grnForm, setGrnForm] = useState({ po_id: '', warehouse_id: '', item_id: '', ordered_qty: 10, received_qty: 10, accepted_qty: 10, unit_cost: 5000, remarks: '' });
 
   const loadAll = useCallback(async () => {
@@ -85,12 +87,45 @@ export const PurchasePage: React.FC<{ user: AuthUser }> = ({ user }) => {
       method: 'POST',
       body: JSON.stringify({
         vendor_id: Number(poForm.vendor_id),
+        pr_id: poForm.pr_id ? Number(poForm.pr_id) : null,
         items: [{ item_id: poForm.item_id ? Number(poForm.item_id) : null, description: poForm.description, qty: Number(poForm.qty), unit_price: Number(poForm.unit_price), gst_rate: Number(poForm.gst_rate) }],
       }),
     });
     setShowPoModal(false);
+    setPoForm({ vendor_id: '', pr_id: '', item_id: '', description: '', qty: 10, unit_price: 5000, gst_rate: 18 });
     notify('Purchase Order created and queued for manager approval.');
     loadAll();
+  };
+
+  const addVendorQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quotePr) return;
+    await api(`/purchase/requisitions/${quotePr.id}/quotes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...vQuoteForm,
+        vendor_id: Number(vQuoteForm.vendor_id),
+        quoted_amount: Number(vQuoteForm.quoted_amount),
+        lead_time_days: Number(vQuoteForm.lead_time_days),
+      }),
+    });
+    setQuotePr(null);
+    notify('Vendor comparative quotation added.');
+    loadAll();
+  };
+
+  const openPoFromPr = (pr: any) => {
+    const selectedQuote = pr.quotes?.find((q: any) => q.is_selected) || pr.quotes?.[0];
+    setPoForm({
+      vendor_id: selectedQuote ? String(selectedQuote.vendor_id) : '',
+      pr_id: String(pr.id),
+      item_id: '',
+      description: pr.notes || `Supply against ${pr.pr_no}`,
+      qty: 1,
+      unit_price: selectedQuote ? Number(selectedQuote.quoted_amount) : 5000,
+      gst_rate: 18,
+    });
+    setShowPoModal(true);
   };
 
   const createGrn = async (e: React.FormEvent) => {
@@ -201,9 +236,27 @@ export const PurchasePage: React.FC<{ user: AuthUser }> = ({ user }) => {
                     <span className="text-sm font-bold text-slate-900">{pr.pr_no}</span>
                     <span className="ml-2 text-xs text-slate-500">by {pr.requester_name} ({pr.department_name || 'Dept'})</span>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={pr.priority} />
                     <StatusBadge status={pr.approval_status} />
+                    {can(user, 'purchase', 'create') && (
+                      <>
+                        <button
+                          onClick={() => setQuotePr(pr)}
+                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          + Add Vendor Quote
+                        </button>
+                        {pr.approval_status === 'approved' && (
+                          <button
+                            onClick={() => openPoFromPr(pr)}
+                            className="rounded bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                          >
+                            Convert to PO
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
                 <p className="mt-1 text-xs text-slate-600">{pr.notes}</p>
@@ -380,6 +433,28 @@ export const PurchasePage: React.FC<{ user: AuthUser }> = ({ user }) => {
             <input type="number" min={0} required placeholder="Unit Cost" value={grnForm.unit_cost} onChange={(e) => setGrnForm({ ...grnForm, unit_cost: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
           </div>
           <button type="submit" className="w-full rounded-lg bg-emerald-700 py-2 font-semibold text-white">Post GRN &amp; Update Stock</button>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(quotePr)} onClose={() => setQuotePr(null)} title={`Add Comparative Vendor Quote — ${quotePr?.pr_no || ''}`}>
+        <form onSubmit={addVendorQuote} className="space-y-3 text-xs">
+          <select required value={vQuoteForm.vendor_id} onChange={(e) => setVQuoteForm({ ...vQuoteForm, vendor_id: e.target.value })} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <option value="">Select Vendor</option>
+            {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>
+          <div className="grid grid-cols-3 gap-3">
+            <input type="number" min={1} required placeholder="Quoted Amount" value={vQuoteForm.quoted_amount} onChange={(e) => setVQuoteForm({ ...vQuoteForm, quoted_amount: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input type="number" min={1} required placeholder="Lead Days" value={vQuoteForm.lead_time_days} onChange={(e) => setVQuoteForm({ ...vQuoteForm, lead_time_days: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2" />
+            <input placeholder="Quote Ref" value={vQuoteForm.quote_ref} onChange={(e) => setVQuoteForm({ ...vQuoteForm, quote_ref: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <input placeholder="Payment Terms" value={vQuoteForm.payment_terms} onChange={(e) => setVQuoteForm({ ...vQuoteForm, payment_terms: e.target.value })} className="flex-1 rounded-lg border border-slate-300 px-3 py-2" />
+            <label className="flex items-center gap-1.5 font-semibold text-slate-700">
+              <input type="checkbox" checked={vQuoteForm.is_selected} onChange={(e) => setVQuoteForm({ ...vQuoteForm, is_selected: e.target.checked })} />
+              Selected L1
+            </label>
+          </div>
+          <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 font-semibold text-white">Save Vendor Quote</button>
         </form>
       </Modal>
     </div>
