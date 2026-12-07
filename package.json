@@ -1,0 +1,25 @@
+{
+  "name": "omneity-erp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Omneity Group ERP System - Powered by AI7 Control Intelligence",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "install:all": "npm install",
+    "dev": "npx concurrently -n API,WEB -c cyan,green \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "test": "npm --prefix server test"
+  },
+  "dependencies": {
+    "@netlify/functions": "^3.0.0",
+    "serverless-http": "^3.2.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
