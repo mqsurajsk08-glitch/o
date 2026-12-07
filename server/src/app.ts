@@ -1,8 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import path from 'node:path';
-import fs from 'node:fs';
 import { isPostgresMode } from './db/connection.js';
 import { initializeSchema } from './db/schema.js';
 import { seedDemoDatabaseIfEmpty } from './db/seed.js';
@@ -85,16 +83,6 @@ export function createApp() {
   app.use('/api/operations', operationsRouter);
   app.use('/api/ai', aiRouter);
   app.use('/api/reports', reportsRouter);
-
-  if (!process.env.NETLIFY) {
-    const clientDist = path.resolve(process.cwd(), '../client/dist');
-    if (fs.existsSync(clientDist)) {
-      app.use(express.static(clientDist));
-      app.get(/^(?!\/api).*/, (_req, res) => {
-        res.sendFile(path.join(clientDist, 'index.html'));
-      });
-    }
-  }
 
   return app;
 }

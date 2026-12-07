@@ -164,8 +164,9 @@ if (isPostgresMode) {
   });
   activeDb = makePgClient(pgPool);
 } else {
-  const defaultDbPath = process.env.NETLIFY ? path.join(os.tmpdir(), 'omneity_erp.db') : './data/omneity_erp.db';
-  const dbPath = path.resolve(process.cwd(), process.env.ERP_DB_PATH || defaultDbPath);
+  const dbPath =
+    process.env.ERP_DB_PATH ||
+    (process.env.NETLIFY ? path.join(os.tmpdir(), 'omneity_erp.db') : path.join(os.tmpdir(), 'omneity_erp_local.db'));
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   sqliteInstance = new DatabaseSync(dbPath);
   sqliteInstance.exec('PRAGMA foreign_keys = ON;');

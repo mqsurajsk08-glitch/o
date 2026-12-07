@@ -7,8 +7,7 @@ import crypto from 'node:crypto';
 import { db } from '../db/connection.js';
 import { logAudit, requireAuth } from '../middleware/auth.js';
 
-const defaultUploadDir = process.env.NETLIFY ? path.join(os.tmpdir(), 'omneity-uploads') : './data/uploads';
-const uploadDir = path.resolve(process.cwd(), process.env.ERP_UPLOAD_DIR || defaultUploadDir);
+const uploadDir = process.env.ERP_UPLOAD_DIR || path.join(os.tmpdir(), 'omneity-uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({
