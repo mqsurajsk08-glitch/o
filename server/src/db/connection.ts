@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { Pool, type PoolClient } from 'pg';
 
 export interface RunResult {
@@ -163,7 +164,8 @@ if (isPostgresMode) {
   });
   activeDb = makePgClient(pgPool);
 } else {
-  const dbPath = path.resolve(process.cwd(), process.env.ERP_DB_PATH || './data/omneity_erp.db');
+  const defaultDbPath = process.env.NETLIFY ? path.join(os.tmpdir(), 'omneity_erp.db') : './data/omneity_erp.db';
+  const dbPath = path.resolve(process.cwd(), process.env.ERP_DB_PATH || defaultDbPath);
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   sqliteInstance = new DatabaseSync(dbPath);
   sqliteInstance.exec('PRAGMA foreign_keys = ON;');
