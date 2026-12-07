@@ -73,7 +73,7 @@ export const LoginPage: React.FC<{ onLogin: (user: AuthUser) => void }> = ({ onL
           <div className="inline-flex items-center gap-2.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-3.5 py-1 text-xs font-medium text-sky-300">
             <Sparkles className="h-3.5 w-3.5" /> Powered by AI7 — Control Intelligence
           </div>
-          <h1 className="mt-6 text-3xl lg:text-4xl font-bold tracking-tight">Omneity ERP</h1>
+          <h1 className="mt-6 text-3xl lg:text-4xl font-bold tracking-tight">O</h1>
           <p className="mt-3 text-slate-300 text-sm lg:text-base max-w-lg leading-relaxed">
             Centralised industrial Enterprise Resource Planning platform for Road Safety, Water Treatment (WTP / STP / ETP / RO), Engineering Machinery, SPM &amp; Hydraulics, and Field Services.
           </p>
@@ -124,7 +124,7 @@ export const LoginPage: React.FC<{ onLogin: (user: AuthUser) => void }> = ({ onL
               <ShieldCheck className="h-6 w-6" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-900">Sign in to Omneity ERP</h2>
+              <h2 className="text-xl font-bold text-slate-900">Sign in to O</h2>
               <p className="text-xs text-slate-500">Enterprise role-authenticated session</p>
             </div>
           </div>

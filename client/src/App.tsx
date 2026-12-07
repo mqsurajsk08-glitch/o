@@ -117,7 +117,7 @@ export function App() {
   if (bootstrapping) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm">
-        Initializing Omneity ERP — Powered by AI7 Control Intelligence...
+        Initializing O — Powered by AI7 Control Intelligence...
       </div>
     );
   }
@@ -153,7 +153,7 @@ export function App() {
               <div className="h-7 w-7 rounded-lg bg-sky-500 flex items-center justify-center text-slate-950 font-black text-sm">
                 O
               </div>
-              <span className="text-base font-bold tracking-tight text-white">Omneity ERP</span>
+              <span className="text-base font-bold tracking-tight text-white">O</span>
             </div>
             <p className="mt-1 text-[10px] font-medium uppercase tracking-widest text-sky-400">
               AI7 • Control Intelligence

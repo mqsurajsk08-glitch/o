@@ -46,7 +46,7 @@ export function createApp() {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      service: 'Omneity ERP API',
+      service: 'O — Omneity ERP API',
       poweredBy: 'AI7 - Control Intelligence',
       databaseBackend: isPostgresMode ? 'supabase-postgresql' : 'sqlite-local',
       timestamp: new Date().toISOString(),
